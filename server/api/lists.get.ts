@@ -16,6 +16,7 @@ export default defineEventHandler(async (event) => {
       return {
         id: list.id,
         name: list.name,
+        isHistory: list.id === historyListId(user.userId),
         description: list.description,
         createdAt: list.created_at,
         itemCount: listItems.length,

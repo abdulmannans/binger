@@ -1,7 +1,7 @@
 <template>
-  <div class="min-h-screen bg-transparent text-ink">
+  <div>
     <AppHeader />
-    <main class="mx-auto max-w-6xl px-4 pb-24 pt-8 sm:px-6">
+    <main class="wrap pt-7 pb-32 sm:pt-11 sm:pb-20">
       <slot />
     </main>
   </div>

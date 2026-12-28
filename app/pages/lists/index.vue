@@ -45,13 +45,12 @@ async function createList() {
         <p class="text-sm text-mist">Collections</p>
         <h1 class="mt-1 font-display text-4xl font-medium tracking-tight sm:text-5xl">Your lists</h1>
       </div>
-      <button
-        type="button"
-        class="rounded-lg bg-ink px-4 py-2 text-sm font-medium text-panel"
-        @click="showCreate = true"
-      >
-        New list
-      </button>
+      <div class="flex flex-wrap items-center gap-4">
+        <NuxtLink class="text-sm font-semibold text-accent" to="/history">Import history</NuxtLink>
+        <button type="button" class="btn primary" @click="showCreate = true">
+          <Glyph name="plus" /> New list
+        </button>
+      </div>
     </div>
 
     <div v-if="pending && !lists.length" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

@@ -161,7 +161,7 @@ async function moveItem(sectionItems: LibraryItem[], index: number, direction: -
           <div
             v-for="(item, index) in section.items"
             :key="item.id"
-            style="display: inline-block; vertical-align: top; width: 140px; margin: 0 12px 12px 0; line-height: normal"
+            class="min-w-0"
           >
             <PosterCard
               compact

@@ -4,7 +4,7 @@ import { createClient, type Client } from '@libsql/client'
 import type { MediaType, SheetItem, SheetList, SheetUser, WatchStatus } from '#shared/types'
 
 let client: Client | null = null
-let schemaReady = false
+let schemaPromise: Promise<void> | undefined
 
 function resolveDbUrl(url: string) {
   const pathPart = url.replace(/^file:(\/\/)?/, '')
@@ -22,10 +22,10 @@ function isServerless() {
 }
 
 function dbFailure(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error)
+  console.error('Database initialization failed', error)
   throw createError({
     statusCode: 500,
-    statusMessage: `Database connection failed. On Netlify set DATABASE_URL and DATABASE_AUTH_TOKEN. ${message}`,
+    statusMessage: 'Library unavailable. Please try again later.',
   })
 }
 
@@ -57,7 +57,13 @@ export function db() {
 }
 
 export async function ensureSchema() {
-  if (schemaReady) return
+  return schemaPromise ??= initializeSchema().catch((error) => {
+    schemaPromise = undefined
+    throw error
+  })
+}
+
+async function initializeSchema() {
   const database = db()
   try {
     await database.executeMultiple(`
@@ -96,14 +102,34 @@ export async function ensureSchema() {
     CREATE INDEX IF NOT EXISTS idx_lists_user ON lists(user_id);
     CREATE INDEX IF NOT EXISTS idx_items_list ON items(list_id);
     CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id);
+    CREATE INDEX IF NOT EXISTS idx_items_title ON items(user_id, media_type, tmdb_id);
+    CREATE INDEX IF NOT EXISTS idx_membership ON items(list_id, media_type, tmdb_id);
+    CREATE TABLE IF NOT EXISTS passes (
+      user_id TEXT NOT NULL, media_type TEXT NOT NULL, tmdb_id TEXT NOT NULL,
+      genres TEXT NOT NULL, passed_at TEXT NOT NULL,
+      PRIMARY KEY(user_id, media_type, tmdb_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS prevent_duplicate_title BEFORE INSERT ON items
+      WHEN EXISTS (SELECT 1 FROM items WHERE list_id = NEW.list_id
+        AND media_type = NEW.media_type AND tmdb_id = NEW.tmdb_id)
+      BEGIN SELECT RAISE(IGNORE); END;
+    CREATE TRIGGER IF NOT EXISTS remove_list_items AFTER DELETE ON lists
+      BEGIN DELETE FROM items WHERE list_id = OLD.id; END;
   `)
     await ensurePositionColumn(database)
     await ensureGenresColumn(database)
+    // Old libraries may already have duplicates with distinct notes. Preserve both
+    // until the owner resolves them. The trigger guards new inserts either way.
+    try {
+      await database.execute('CREATE UNIQUE INDEX IF NOT EXISTS unique_title ON items(list_id, media_type, tmdb_id)')
+    }
+    catch (error) {
+      if (!String(error).includes('UNIQUE constraint failed')) throw error
+    }
   }
   catch (error) {
     dbFailure(error)
   }
-  schemaReady = true
 }
 
 async function ensureGenresColumn(database: Client) {
@@ -191,7 +217,7 @@ function toList(row: Record<string, unknown>): SheetList {
   }
 }
 
-function toItem(row: Record<string, unknown>): SheetItem {
+export function toItem(row: Record<string, unknown>): SheetItem {
   return {
     id: text(row.id),
     list_id: text(row.list_id),
@@ -281,7 +307,6 @@ export async function updateList(list: SheetList) {
 export async function deleteList(id: string) {
   await ensureSchema()
   const database = db()
-  await database.execute({ sql: 'DELETE FROM items WHERE list_id = ?', args: [id] })
   await database.execute({ sql: 'DELETE FROM lists WHERE id = ?', args: [id] })
 }
 
@@ -313,13 +338,14 @@ export async function findItemById(id: string) {
   return row ? toItem(row as unknown as Record<string, unknown>) : null
 }
 
-export async function createItem(item: SheetItem) {
-  await ensureSchema()
-  await db().execute({
+export function itemInsert(item: SheetItem) {
+  return {
     sql: `INSERT INTO items (
       id, list_id, user_id, tmdb_id, media_type, title, poster_path, year,
       imdb_id, imdb_rating, user_rating, notes, status, added_at, position, genres
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      COALESCE((SELECT MAX(position) FROM items WHERE list_id = ?), 0) + 1, ?
+      WHERE EXISTS (SELECT 1 FROM lists WHERE id = ? AND user_id = ?)`,
     args: [
       item.id,
       item.list_id,
@@ -335,22 +361,31 @@ export async function createItem(item: SheetItem) {
       item.notes,
       item.status,
       item.added_at,
-      item.position || '0',
+      item.list_id,
       item.genres || '[]',
+      item.list_id,
+      item.user_id,
     ],
-  })
-  return item
+  }
 }
 
-export async function updateItem(item: SheetItem) {
+export async function createItem(item: SheetItem) {
   await ensureSchema()
-  await db().execute({
-    sql: `UPDATE items SET
-      user_rating = ?, notes = ?, status = ?, position = ?
-      WHERE id = ?`,
-    args: [item.user_rating, item.notes, item.status, item.position || '0', item.id],
+  const result = await db().execute(itemInsert(item))
+  if (!result.rowsAffected) throw createError({ statusCode: 409, statusMessage: 'Already saved or list no longer available' })
+  return (await findItemById(item.id)) ?? item
+}
+
+export async function updateItem(item: SheetItem, fields: ('notes' | 'status' | 'user_rating')[]) {
+  if (!fields.length) return item
+  await ensureSchema()
+  const result = await db().execute({
+    sql: `UPDATE items SET ${fields.map(field => field + ' = ?').join(', ')}
+      WHERE id = ? AND user_id = ? RETURNING *`,
+    args: [...fields.map(field => item[field]), item.id, item.user_id],
   })
-  return item
+  if (!result.rows[0]) throw createError({ statusCode: 404, statusMessage: 'Title was removed' })
+  return toItem(result.rows[0])
 }
 
 export async function deleteItem(id: string) {
@@ -396,25 +431,12 @@ export function toLibraryItem(item: SheetItem) {
   }
 }
 
-export async function nextItemPosition(listId: string) {
-  await ensureSchema()
-  const result = await db().execute({
-    sql: 'SELECT MAX(position) as max_pos FROM items WHERE list_id = ?',
-    args: [listId],
-  })
-  const max = Number(result.rows[0]?.max_pos ?? 0)
-  return Number.isFinite(max) ? max + 1 : 1
-}
-
 export async function reorderListItems(listId: string, ids: string[]) {
   await ensureSchema()
-  const database = db()
-  for (const [index, id] of ids.entries()) {
-    await database.execute({
-      sql: 'UPDATE items SET position = ? WHERE id = ? AND list_id = ?',
-      args: [index + 1, id, listId],
-    })
-  }
+  await db().batch(ids.map((id, index) => ({
+    sql: 'UPDATE items SET position = ? WHERE id = ? AND list_id = ?',
+    args: [index + 1, id, listId],
+  })), 'write')
 }
 
 export function isWatchStatus(value: unknown): value is WatchStatus {

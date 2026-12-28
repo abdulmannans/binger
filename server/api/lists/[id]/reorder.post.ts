@@ -18,8 +18,8 @@ export default defineEventHandler(async (event) => {
 
   const items = await listItemsByList(listId)
   const owned = new Set(items.map(item => item.id))
-  if (ids.some(id => !owned.has(id))) {
-    throw createError({ statusCode: 400, statusMessage: 'All ids must belong to this list' })
+  if (ids.length !== owned.size || new Set(ids).size !== owned.size || ids.some(id => !owned.has(id))) {
+    throw createError({ statusCode: 400, statusMessage: 'List changed. Refresh and try again.' })
   }
 
   await reorderListItems(listId, ids)

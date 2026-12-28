@@ -31,7 +31,7 @@ onMounted(async () => {
         query: { tmdbId: props.tmdbId, mediaType: props.mediaType },
       }),
     ])
-    lists.value = listsData.lists
+    lists.value = listsData.lists.filter(list => !list.isHistory)
     membershipListIds.value = new Set(membership.items.map(item => item.listId))
     selectedId.value = availableLists.value[0]?.id ?? ''
   }

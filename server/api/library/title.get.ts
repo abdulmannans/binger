@@ -8,20 +8,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'tmdbId and mediaType are required' })
   }
 
-  const [items, lists] = await Promise.all([
-    listItemsByUser(user.userId),
-    listListsByUser(user.userId),
-  ])
-
-  const matches = items
-    .filter(item => item.tmdb_id === tmdbId && item.media_type === mediaType)
-    .map((item) => {
-      const list = lists.find(entry => entry.id === item.list_id)
-      return {
-        ...toLibraryItem(item),
-        listName: list?.name ?? 'Untitled list',
-      }
-    })
-
-  return { items: matches }
+  await ensureSchema()
+  const result = await db().execute({
+    sql: `SELECT items.*, lists.name AS list_name FROM items JOIN lists ON lists.id = items.list_id
+          WHERE items.user_id = ? AND items.tmdb_id = ? AND items.media_type = ?`,
+    args: [user.userId, tmdbId, mediaType],
+  })
+  return { items: result.rows.map(row => ({ ...toLibraryItem(toItem(row)), listName: String(row.list_name) })) }
 })

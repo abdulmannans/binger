@@ -16,7 +16,9 @@ export default defineEventHandler(async (event) => {
     status?: string
   }>(event)
 
+  const fields: ('notes' | 'status' | 'user_rating')[] = []
   if ('userRating' in body) {
+    fields.push('user_rating')
     if (body.userRating == null || body.userRating === undefined || body.userRating === ('' as unknown)) {
       item.user_rating = ''
     }
@@ -30,10 +32,12 @@ export default defineEventHandler(async (event) => {
   }
 
   if (typeof body.notes === 'string') {
+    fields.push('notes')
     item.notes = body.notes.trim()
   }
 
   if ('status' in body) {
+    fields.push('status')
     if (body.status === '' || body.status == null) {
       item.status = ''
     }
@@ -45,6 +49,5 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  await updateItem(item)
-  return { item: toLibraryItem(item) }
+  return { item: toLibraryItem(await updateItem(item, fields)) }
 })

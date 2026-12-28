@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineNuxtConfig({
@@ -35,6 +36,10 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
+    // Remote deployments don't need libSQL's native SQLite binding.
+    alias: process.env.NETLIFY || process.env.NITRO_PRESET === 'netlify'
+      ? { '@libsql/client': fileURLToPath(import.meta.resolve('@libsql/client/web')) }
+      : {},
     routeRules: {
       '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
     },

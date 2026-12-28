@@ -11,7 +11,6 @@ export default defineEventHandler(async (event) => {
   }
 
   const items = await listItemsByList(list.id)
-  items.sort((a, b) => b.added_at.localeCompare(a.added_at))
 
   return {
     list: {

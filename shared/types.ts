@@ -68,6 +68,7 @@ export interface ListSummary {
   name: string
   description: string
   createdAt: string
+  isHistory?: boolean
   itemCount: number
   posters: string[]
 }
@@ -96,4 +97,9 @@ export interface LibraryItem {
   addedAt: string
   position: number
   genres: string[]
+}
+
+export type PickMode = 'all' | 'movie' | 'tv' | 'anime'
+export interface PickCard extends TitleCard {
+  reason: string
 }

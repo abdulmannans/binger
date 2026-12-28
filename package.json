@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
+    "test": "nuxt build --preset node-listener && node tests/smoke.mjs",
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
@@ -20,6 +21,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^26.2.0",
+    "node-mock-http": "^1.0.5",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.8.3",
     "vue-tsc": "^3.3.9"

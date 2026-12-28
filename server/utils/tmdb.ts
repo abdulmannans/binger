@@ -25,7 +25,7 @@ async function tmdb<T>(path: string, query: Record<string, string> = {}) {
   for (const [key, value] of Object.entries(query)) {
     url.searchParams.set(key, value)
   }
-  const res = await fetch(url)
+  const res = await fetch(url, { signal: AbortSignal.timeout(6500) })
   if (!res.ok) {
     throw createError({ statusCode: 502, statusMessage: 'TMDB request failed' })
   }
@@ -111,7 +111,7 @@ export async function searchTitles(query: string): Promise<TitleCard[]> {
 
 export type DiscoverTab = 'movie' | 'tv' | 'anime'
 
-export async function listGenres(mediaType: 'movie' | 'tv'): Promise<{ id: number, name: string }[]> {
+async function fetchGenres(mediaType: 'movie' | 'tv'): Promise<{ id: number, name: string }[]> {
   const data = await tmdb<{ genres: { id: number, name: string }[] }>(`/genre/${mediaType}/list`, {
     language: 'en-US',
   })
@@ -133,21 +133,13 @@ export async function getLandingSpotlight(limit = 12): Promise<{ title: string, 
     }))
 }
 
-const genreNameCache = new Map<string, Map<number, string>>()
-
-async function genreMap(mediaType: MediaType): Promise<Map<number, string>> {
-  const key = mediaType === 'tv' ? 'tv' : 'movie'
-  const cached = genreNameCache.get(key)
-  if (cached) return cached
-  const genres = await listGenres(key)
-  const map = new Map(genres.map(genre => [genre.id, genre.name]))
-  genreNameCache.set(key, map)
-  return map
-}
+export const listGenres = defineCachedFunction(fetchGenres, {
+  name: 'genre-names', maxAge: 86400, getKey: type => type,
+})
 
 async function namesForGenreIds(mediaType: MediaType, ids?: number[]): Promise<string[]> {
   if (!ids?.length) return []
-  const map = await genreMap(mediaType)
+  const map = new Map((await listGenres(mediaType)).map(g => [g.id, g.name]))
   return ids.map(id => map.get(id)).filter((name): name is string => Boolean(name))
 }
 
@@ -213,8 +205,8 @@ export async function discoverByTab(
 }
 
 export async function getTitleCard(mediaType: MediaType, tmdbId: number): Promise<TitleCard> {
-  const data = await tmdb<TmdbSearchResult>(`/${mediaType}/${tmdbId}`, { language: 'en-US' })
-  const genres = await namesForGenreIds(mediaType, data.genre_ids)
+  const data = await tmdb<TmdbMovieDetail | TmdbTvDetail>(`/${mediaType}/${tmdbId}`, { language: 'en-US' })
+  const genres = (data.genres ?? []).map(g => g.name)
   return toCard(data, mediaType, undefined, genres)
 }
 
@@ -258,7 +250,7 @@ async function enrichCards(entries: { item: TmdbSearchResult, mediaType: MediaTy
   }))
 }
 
-export async function getTitleDetails(mediaType: MediaType, tmdbId: number): Promise<TitleDetails> {
+async function fetchDetails(mediaType: MediaType, tmdbId: number): Promise<TitleDetails> {
   if (mediaType === 'movie') {
     const movie = await tmdb<TmdbMovieDetail>(`/movie/${tmdbId}`, {
       append_to_response: 'external_ids',
@@ -327,7 +319,7 @@ export async function getImdbRating(imdbId: string): Promise<string | null> {
     const url = new URL(OMDB_BASE)
     url.searchParams.set('i', imdbId)
     url.searchParams.set('apikey', key)
-    const res = await fetch(url)
+    const res = await fetch(url, { signal: AbortSignal.timeout(6500) })
     if (!res.ok) {
       imdbRatingCache.set(imdbId, null)
       return null
@@ -342,3 +334,11 @@ export async function getImdbRating(imdbId: string): Promise<string | null> {
     return null
   }
 }
+
+export const getTitleDetails = defineCachedFunction(fetchDetails, {
+  name: 'title-details', maxAge: 3600, getKey: (type, id) => type + '-' + id,
+})
+
+export const catalogPage = defineCachedFunction(discoverByTab, {
+  name: 'catalog', maxAge: 600, getKey: (tab, page, genre) => [tab, page, genre ?? 0].join('-'),
+})
