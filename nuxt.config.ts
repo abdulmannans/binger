@@ -36,10 +36,12 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
-    // Remote deployments don't need libSQL's native SQLite binding.
-    alias: process.env.NETLIFY || process.env.NITRO_PRESET === 'netlify'
-      ? { '@libsql/client': fileURLToPath(import.meta.resolve('@libsql/client/web')) }
-      : {},
+    // Bundle both transports with the web driver. A standalone Netlify function
+    // cannot rely on a native SQLite binary or the project's node_modules.
+    ...((process.env.NETLIFY || process.env.NITRO_PRESET === 'netlify') && {
+      alias: { '@libsql/client': fileURLToPath(import.meta.resolve('@libsql/client/web')) },
+      externals: { inline: ['@libsql/client'] },
+    }),
     routeRules: {
       '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
     },
